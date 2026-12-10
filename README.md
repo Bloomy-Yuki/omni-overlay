@@ -10,7 +10,7 @@ An Anki add-on that shows your review cards in a small floating window over any 
 
 ## Install
 
-- **AnkiWeb:** Tools → Add-ons → Get Add-ons… and enter the add-on's code. *(Not uploaded yet.)*
+- **AnkiWeb:** Tools → Add-ons → Get Add-ons… and enter the code **`1773448494`**, then restart Anki. Add-on page: https://ankiweb.net/shared/info/1773448494
 - **From a file:** download `omni-overlay.ankiaddon` from the [latest release](https://github.com/Bloomy-Yuki/omni-overlay/releases/latest), then double-click it or use Tools → Add-ons → Install from File…. Restart Anki.
 
 **macOS:** allow Anki under **System Settings → Privacy & Security → Accessibility** (Anki asks on first start), then restart Anki. Without it, the hotkeys only work while Anki is in front.
