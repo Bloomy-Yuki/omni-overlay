@@ -1,0 +1,26 @@
+{
+    "front_size": 100,
+    "back_size": 100,
+    "deck_sizes": {},
+    "width": 460,
+    "max_height": 420,
+    "corner": "top-right",
+    "margin": 24,
+    "x": null,
+    "y": null,
+    "opacity": 88,
+    "show_counts": true,
+    "click_through": false,
+    "show_on_startup": true,
+    "reminder_minutes": 0,
+    "hotkeys": {
+        "toggle": "<ctrl>+<shift>+o",
+        "show_answer": "<caps_lock>",
+        "again": "1",
+        "hard": "2",
+        "good": "3",
+        "easy": "4",
+        "replay_audio": "5",
+        "undo": "<delete>"
+    }
+}

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+dist/
+# Anki writes the user's settings here when the add-on is installed from this folder
+omni_overlay/meta.json

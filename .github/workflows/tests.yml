@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # QtWebEngine on CI machines: no GPU, and Ubuntu 24.04 blocks the
+      # Chromium sandbox's user namespaces.
+      QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+      QTWEBENGINE_DISABLE_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"  # Anki 25.09's bundled Python
+
+      - name: Install Anki 25.09.5 (aqt + PyQt6), without pynput
+        run: python -m pip install "aqt[qt]==25.9.5"
+
+      - name: PyObjC (macOS)
+        if: runner.os == 'macOS'
+        run: python -m pip install pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices
+
+      - name: Qt / X11 libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xfixes0 libnss3 libxcomposite1 libxdamage1 \
+            libxrandr2 libxtst6 libxkbfile1 libasound2t64
+
+      - name: Tests (Linux, X11 via xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest discover -s tests -v
+
+      - name: Tests (Windows, macOS)
+        if: runner.os != 'Linux'
+        run: python -m unittest discover -s tests -v
+
+      - name: Build packages
+        if: runner.os == 'Linux'
+        run: sh build.sh
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: omni-overlay
+          path: dist/
