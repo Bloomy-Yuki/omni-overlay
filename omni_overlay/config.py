@@ -15,6 +15,7 @@ DEFAULTS = {
     "margin": 24,
     "x": None,
     "y": None,
+    "grow": "down",
     "opacity": 88,
     "show_counts": True,
     "click_through": False,

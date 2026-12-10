@@ -109,7 +109,9 @@ html::-webkit-scrollbar {{ display: none; }}
 body.omni {{ background: rgba(18, 18, 22, {alpha}) !important; color: #f1f1f3 !important;
             margin: 0 !important; height: auto !important; min-height: 0 !important;
             padding: 12px 14px {bottom}px !important; box-sizing: border-box; position: relative;
-            border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; overflow: hidden; }}
+            border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; overflow: hidden;
+            /* dragging the card moves the window; don't select text instead */
+            -webkit-user-select: none; user-select: none; }}
 body.omni img {{ max-width: 100%; height: auto; }}
 body.omni hr#answer {{ border: 0; border-top: 1px solid rgba(255, 255, 255, 0.18); margin: 10px 0; }}
 .omni-front {{ zoom: {f}; }}

@@ -8,6 +8,7 @@
     "margin": 24,
     "x": null,
     "y": null,
+    "grow": "down",
     "opacity": 88,
     "show_counts": true,
     "click_through": false,

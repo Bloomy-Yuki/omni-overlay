@@ -236,6 +236,15 @@ def _startup_notice():
         tooltip(text, period=10000)
 
 
+def reset_position():
+    """Back to the corner from the settings after the overlay was dragged."""
+    conf = dict(config.get())
+    conf.update(x=None, y=None, grow="down")
+    config.save(conf)
+    if overlay is not None:
+        overlay.apply_settings()
+
+
 def _open_settings():
     from .settings_dialog import SettingsDialog
     SettingsDialog(mw()).exec()
@@ -253,6 +262,9 @@ def on_profile_open():
         settings_action = QAction("Omni-Overlay: Text Size…", mw())
         settings_action.triggered.connect(_open_settings)
         mw().form.menuTools.addAction(settings_action)
+        reset_action = QAction("Omni-Overlay: Reset Position", mw())
+        reset_action.triggered.connect(reset_position)
+        mw().form.menuTools.addAction(reset_action)
         mw().addonManager.setConfigUpdatedAction(config.ADDON, on_config_edited)
 
 

@@ -9,7 +9,7 @@ limited HTML). Not part of the add-on package.
 <ul>
 <li>Cards look like they do in Anki: note-type styling and fonts, pictures, LaTeX/MathJax, and Markdown note types (e.g. Better Markdown).</li>
 <li>Separate <b>front and back text size</b>, globally and per deck (Tools → Omni-Overlay: Text Size…).</li>
-<li>Never takes keyboard focus from the app in front; grows with the card; sits in a screen corner; optional click-through.</li>
+<li>Never takes keyboard focus from the app in front; grows with the card; sits in a screen corner or wherever you drag it; optional click-through.</li>
 <li>Remaining-card counter, optional review reminder.</li>
 <li>macOS (also over full-screen apps), Windows and Linux (X11; limited on Wayland).</li>
 </ul>

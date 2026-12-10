@@ -5,7 +5,8 @@
 - `width`: overlay width in pixels.
 - `max_height`: the overlay grows with the card up to this height. Longer cards can be scrolled while click-through is off.
 - `corner`: `"top-left"`, `"top-right"`, `"bottom-left"` or `"bottom-right"` of the screen. `margin` is the distance from the screen edge.
-- `x`, `y`: set both to place the overlay at an exact position (pixels from the top-left of the main screen); `null` uses `corner`.
+- `x`, `y`: an exact position in pixels from the top-left of the main screen; `null` uses `corner`. **Dragging the overlay sets them for you**, and Tools → Omni-Overlay: Reset Position sets them back to `null`. A position that is off every screen is moved onto the nearest one.
+- `grow`: with `x` and `y` set, `"down"` means `y` is the overlay's top edge and longer cards make it grow downwards; `"up"` means `y` is its bottom edge and it grows upwards. Dragging picks `"up"` when you drop the overlay in the lower half of the screen.
 - `opacity`: background opacity in percent (0–100).
 - `show_counts`: show the *new + learning + review* counter.
 - `click_through`: `true` lets mouse clicks and scrolling go to the window below, e.g. a game.

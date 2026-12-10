@@ -17,8 +17,8 @@ from omni_overlay import config, controller, hotkeys, render  # noqa: E402  (loa
 from omni_overlay.settings_dialog import SettingsDialog  # noqa: E402
 from omni_overlay.window import OverlayWindow  # noqa: E402
 
-from PyQt6.QtCore import QEventLoop, Qt, QTimer, QUrl  # noqa: E402
-from PyQt6.QtGui import QColor, QImage  # noqa: E402
+from PyQt6.QtCore import QEvent, QEventLoop, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
+from PyQt6.QtGui import QColor, QImage, QMouseEvent  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 APP = QApplication.instance() or QApplication(["omni-overlay-tests"])
@@ -163,6 +163,102 @@ class Window(Base):
         self.assertEqual((w.x(), w.y()), (40, 50))
         w.hide()
 
+    # --- dragging ---------------------------------------------------------------
+
+    BUTTON_PAGE = ("<button id=b onclick='window.clicks=(window.clicks||0)+1' "
+                   "style='display:block;width:220px;height:60px'>B</button>")
+
+    def ready(self, w, body):
+        """Load body and return Chromium's widget, which gets the mouse events."""
+        self.load(w, body)
+        self.assertTrue(wait_until(lambda: js(w.web, "!!document.getElementById('b')") is True))
+        target = w.web.focusProxy()
+        self.assertIsNotNone(target, "QWebEngineView has no render widget")
+        return target
+
+    def mouse(self, target, kind, global_pos, held=True):
+        T = QEvent.Type
+        left = Qt.MouseButton.LeftButton
+        button = Qt.MouseButton.NoButton if kind == T.MouseMove else left
+        buttons = left if held else Qt.MouseButton.NoButton
+        local = QPointF(target.mapFromGlobal(global_pos))
+        QApplication.sendEvent(target, QMouseEvent(kind, local, QPointF(global_pos), button, buttons,
+                                                   Qt.KeyboardModifier.NoModifier))
+
+    def drag(self, target, start, delta, release=True):
+        T = QEvent.Type
+        self.mouse(target, T.MouseButtonPress, start)
+        self.mouse(target, T.MouseMove, start + QPoint(2, 1))  # below the drag distance
+        self.mouse(target, T.MouseMove, start + delta / 2)
+        self.mouse(target, T.MouseMove, start + delta)
+        if release:
+            self.mouse(target, T.MouseButtonRelease, start + delta, held=False)
+
+    def test_drag_moves_window_and_saves_position(self):
+        w = self.make(width=300, corner="top-left", margin=40)
+        target = self.ready(w, self.BUTTON_PAGE)
+        x0, y0 = w.x(), w.y()
+        start = target.mapToGlobal(QPoint(40, 30))  # on the button
+        T = QEvent.Type
+        self.mouse(target, T.MouseButtonPress, start)
+        self.mouse(target, T.MouseMove, start + QPoint(2, 1))
+        self.assertEqual((w.x(), w.y()), (x0, y0), "moved before the drag distance")
+        self.mouse(target, T.MouseMove, start + QPoint(120, 70))
+        self.assertEqual((w.x(), w.y()), (x0 + 120, y0 + 70))
+        self.mouse(target, T.MouseButtonRelease, start + QPoint(120, 70), held=False)
+        saved = self.mw.written
+        self.assertEqual((saved["x"], saved["y"], saved["grow"]), (x0 + 120, y0 + 70, "down"))
+        self.assertEqual(saved["hotkeys"], config.DEFAULTS["hotkeys"])  # rest of the config kept
+        wait(300)
+        self.assertIsNone(js(w.web, "window.clicks"), "the dragged button was clicked")
+        # the saved position holds when the card changes
+        self.load(w, "<div style='height:200px'></div>")
+        self.assertTrue(wait_until(lambda: w.height() > 200), w.height())
+        self.assertEqual((w.x(), w.y()), (x0 + 120, y0 + 70))
+        w.hide()
+
+    def test_click_without_moving_still_clicks(self):
+        w = self.make()
+        target = self.ready(w, self.BUTTON_PAGE)
+        start = target.mapToGlobal(QPoint(40, 30))
+        self.mouse(target, QEvent.Type.MouseButtonPress, start)
+        self.mouse(target, QEvent.Type.MouseButtonRelease, start, held=False)
+        self.assertTrue(wait_until(lambda: js(w.web, "window.clicks") == 1))
+        self.assertIsNone(self.mw.written, "a click saved a position")
+        w.hide()
+
+    def test_drop_in_lower_half_grows_upwards(self):
+        w = self.make(width=300, corner="bottom-left", margin=40)
+        target = self.ready(w, self.BUTTON_PAGE + "<div style='height:40px'></div>")
+        self.assertTrue(wait_until(lambda: w.height() > 100))
+        self.drag(target, target.mapToGlobal(QPoint(40, 30)), QPoint(30, -20))
+        bottom = w.y() + w.height()
+        saved = self.mw.written
+        self.assertEqual((saved["x"], saved["y"], saved["grow"]), (w.x(), bottom, "up"))
+        self.load(w, "<div style='height:300px'></div>")  # taller card
+        self.assertTrue(wait_until(lambda: w.height() > 300), w.height())
+        self.assertEqual(w.y() + w.height(), bottom, "bottom edge moved")
+        w.hide()
+
+    def test_off_screen_position_comes_back(self):
+        w = self.make(width=300, x=-50000, y=-50000)
+
+        def on_screen():
+            g = OverlayWindow.screen_for(w.x(), w.y(), w.width(), w.height()).availableGeometry()
+            return g.contains(w.geometry())
+        # (macOS settles the window's place within one pass of the event loop)
+        self.assertTrue(wait_until(on_screen, timeout=1000), w.geometry())
+        w.hide()
+
+    def test_hidden_mid_drag_keeps_position(self):
+        w = self.make(width=300, corner="top-left", margin=40)
+        target = self.ready(w, self.BUTTON_PAGE)
+        self.drag(target, target.mapToGlobal(QPoint(40, 30)), QPoint(50, 40), release=False)
+        x, y = w.x(), w.y()
+        w.hide()
+        self.assertEqual((self.mw.written["x"], self.mw.written["y"]), (x, y))
+        self.assertIsNone(w._dragging)
+
     def test_image_displays_and_scales(self):
         tmp = tempfile.mkdtemp()
         img = QImage(1200, 300, QImage.Format.Format_RGB32)
@@ -262,6 +358,17 @@ class Controller(Base):
         config.invalidate()
         controller.restart_reminder()
         self.assertFalse(controller._reminder.isActive())
+
+    def test_reset_position(self):
+        self.mw.stored.update(x=40, y=500, grow="up", corner="top-left", margin=30, opacity=55)
+        config.invalidate()
+        controller.overlay.apply_settings()
+        controller.reset_position()
+        saved = self.mw.written
+        self.assertEqual((saved["x"], saved["y"], saved["grow"]), (None, None, "down"))
+        self.assertEqual((saved["corner"], saved["opacity"]), ("top-left", 55))  # rest kept
+        g = controller.overlay.screen().availableGeometry()
+        self.assertEqual((controller.overlay.x(), controller.overlay.y()), (g.x() + 30, g.y() + 30))
 
     def test_status_messages(self):
         controller.overlay.show()

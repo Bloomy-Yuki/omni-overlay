@@ -1,7 +1,9 @@
 """The floating overlay window."""
+import copy
 import sys
 
-from aqt.qt import QGuiApplication, QUrl, QVBoxLayout, Qt, QWidget
+from aqt.qt import (QApplication, QEvent, QGuiApplication, QMouseEvent, QPoint, QPointF, QUrl,
+                    QVBoxLayout, Qt, QWidget)
 
 try:
     from aqt.qt import QWebEngineView
@@ -14,10 +16,14 @@ IS_MAC = sys.platform == "darwin"
 MIN_HEIGHT = 48
 
 
+def is_wayland():
+    return QGuiApplication.platformName().startswith("wayland")
+
+
 class OverlayWindow(QWidget):
     """Frameless, always-on-top window that never takes focus from the app in
     front (WS_EX_NOACTIVATE on Windows, "no input" hint on X11, a
-    non-activating floating panel on macOS)."""
+    non-activating floating panel on macOS). Drag it anywhere on the card."""
 
     def __init__(self):
         super().__init__(None)
@@ -36,6 +42,12 @@ class OverlayWindow(QWidget):
         self.web.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         layout.addWidget(self.web)
         self._content_height = 120
+        self._press = None     # (global press point, window position) of a left press
+        self._dragging = None  # same, while the window follows the mouse
+        # Chromium's widget inside the view receives the mouse events; it is
+        # created (and may be replaced) later, so watch the view's children.
+        self.web.installEventFilter(self)
+        self._watch_children()
         # The page reports its body height via document.title (see
         # render._height_reporter); Qt's contentsSize never drops below the
         # viewport, so it couldn't shrink the window for a shorter card.
@@ -63,9 +75,12 @@ class OverlayWindow(QWidget):
 
     def target_position(self, width, height):
         conf = config.get()
-        x, y = conf.get("x"), conf.get("y")
-        if config.number(x, None) is not None and config.number(y, None) is not None:
-            return int(x), int(y)
+        x, y = config.number(conf.get("x"), None), config.number(conf.get("y"), None)
+        if x is not None and y is not None:
+            # a saved position: y is the top edge, or the bottom edge when the
+            # overlay grows upwards; kept on a screen if that screen is gone
+            top = int(y) - height if conf.get("grow") == "up" else int(y)
+            return self.clamp_to_screen(int(x), top, width, height)
         screen = self.screen() or QGuiApplication.primaryScreen()
         g = screen.availableGeometry()
         margin = int(config.number(conf.get("margin"), 24, 0, 1000))
@@ -77,11 +92,107 @@ class OverlayWindow(QWidget):
         return (right if corner.endswith("right") else left,
                 bottom if corner.startswith("bottom") else top)
 
+    @staticmethod
+    def screen_for(x, y, width, height):
+        """The screen showing the middle of the rectangle, else the nearest one."""
+        middle = QPoint(x + width // 2, y + height // 2)
+        screen = QGuiApplication.screenAt(middle)
+        if screen is not None:
+            return screen
+
+        def distance(s):
+            g = s.availableGeometry()
+            dx = max(g.left() - middle.x(), 0, middle.x() - g.right())
+            dy = max(g.top() - middle.y(), 0, middle.y() - g.bottom())
+            return dx * dx + dy * dy
+        return min(QGuiApplication.screens(), key=distance, default=QGuiApplication.primaryScreen())
+
+    @classmethod
+    def clamp_to_screen(cls, x, y, width, height):
+        """Move a window rectangle fully onto a screen (as far as it fits)."""
+        g = cls.screen_for(x, y, width, height).availableGeometry()
+        x = max(g.x(), min(x, g.x() + g.width() - width))
+        y = max(g.y(), min(y, g.y() + g.height() - height))
+        return x, y
+
     def fit(self):
-        """Resize to the content (up to max_height) and keep the chosen corner."""
+        """Resize to the content (up to max_height) and keep the chosen place."""
         w, h = self.target_size()
         self.setFixedSize(w, h)
-        self.move(*self.target_position(w, h))
+        if self._dragging is None:  # mid-drag the mouse decides where it is
+            self.move(*self.target_position(w, h))
+
+    # --- dragging ----------------------------------------------------------------
+
+    def _watch_children(self):
+        for child in self.web.findChildren(QWidget):
+            child.installEventFilter(self)  # installing twice keeps one filter
+
+    def eventFilter(self, obj, event):
+        t = event.type()
+        if obj is self.web:
+            if t == QEvent.Type.ChildPolished:
+                self._watch_children()
+            return False
+        if t == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._press = (event.globalPosition().toPoint(), self.pos())
+        elif t == QEvent.Type.MouseMove and self._dragging is not None:
+            start_global, start_pos = self._dragging
+            self.move(start_pos + event.globalPosition().toPoint() - start_global)
+            return True
+        elif t == QEvent.Type.MouseMove and self._press is not None:
+            if not event.buttons() & Qt.MouseButton.LeftButton:
+                self._press = None  # the release went elsewhere
+            elif ((event.globalPosition().toPoint() - self._press[0]).manhattanLength()
+                    >= QApplication.startDragDistance()):
+                self._begin_drag(obj, event)
+                return True
+        elif t == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            if self._dragging is not None:
+                self.end_drag()
+                return True
+            self._press = None
+        return False
+
+    def _begin_drag(self, target, event):
+        press, self._press = self._press, None
+        # Finish Chromium's click away from the card, so whatever was pressed
+        # (a link, a template's button) isn't clicked when the drag ends.
+        away = QPointF(-10000, -10000)
+        QApplication.sendEvent(target, QMouseEvent(
+            QEvent.Type.MouseButtonRelease, away, away, Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton, event.modifiers()))
+        if is_wayland():
+            # apps can't place windows on Wayland; the compositor moves it, and
+            # its position can't be read back to be saved
+            handle = self.windowHandle()
+            if handle is not None:
+                handle.startSystemMove()
+            return
+        self._dragging = press
+        self.move(press[1] + event.globalPosition().toPoint() - press[0])
+
+    def end_drag(self):
+        if self._dragging is None:
+            return
+        self._dragging = None
+        self.save_position()
+
+    def save_position(self):
+        """Remember where the window is. In the lower half of a screen it grows
+        upwards, so a longer card doesn't run off the bottom."""
+        x, top, h = self.x(), self.y(), self.height()
+        g = self.screen_for(x, top, self.width(), h).availableGeometry()
+        grow_up = top + h / 2 > g.y() + g.height() / 2
+        conf = copy.deepcopy(config.get())
+        conf.update(x=x, y=top + h if grow_up else top, grow="up" if grow_up else "down")
+        config.save(conf)
+        self.fit()
+
+    def hideEvent(self, event):
+        self._press = None
+        self.end_drag()  # hidden by a hotkey mid-drag: keep where it got to
+        super().hideEvent(event)
 
     # --- settings --------------------------------------------------------------
 
@@ -103,7 +214,9 @@ class OverlayWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._watch_children()
         self._mac_pin()
+        self.fit()  # changing the panel's style on macOS can shift it near a screen's top
 
     def _mac_pin(self):
         """Float above other apps' windows, on every Space, incl. full-screen ones."""

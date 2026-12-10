@@ -4,7 +4,7 @@ An Anki add-on that shows your review cards in a small floating window over any 
 
 - **Cards look like they do in Anki.** Note-type styling and fonts, pictures, Anki's LaTeX/MathJax, and Markdown add-ons such as Better Markdown and KaTeX/Markdown note types.
 - **Separate front and back text size**, globally and per deck (subdecks included). Sizes also scale pictures and text whose size the template fixes.
-- **Stays out of the way.** It never takes keyboard focus from the app in front, grows with the card up to a maximum height, sits in a screen corner of your choice, and can let mouse clicks pass through.
+- **Stays out of the way.** It never takes keyboard focus from the app in front, grows with the card up to a maximum height, sits in a screen corner of your choice or wherever you drag it, and can let mouse clicks pass through.
 - **Remaining-card counter**, an optional **review reminder**, and **Tools → Omni-Overlay: Show/Hide** for use inside Anki.
 - **macOS, Windows and Linux.** On macOS it also floats over full-screen apps.
 
@@ -29,6 +29,7 @@ Requires Anki 25.09 or newer (developed and tested on 25.09.5).
 
 - The review keys only act while the overlay is shown and another app is in front; inside Anki, its own shortcuts apply. The app in front still receives the keys too, so change keys that clash with your game.
 - Ctrl is the Control key on every system; ⌘ / the Windows key is `<cmd>`.
+- **Move the overlay** by dragging the card. It stays where you drop it, also after restarting Anki. Dropped in the lower half of a screen, it grows upwards for longer cards. **Tools → Omni-Overlay: Reset Position** puts it back in its corner. While click-through is on, the overlay ignores the mouse, so it can't be dragged.
 
 ## Settings
 
@@ -45,6 +46,7 @@ Requires Anki 25.09 or newer (developed and tested on 25.09.5).
 - No system can draw over **exclusive full-screen** games. Use borderless windowed mode.
 - On Wayland, Anki shows a notice at startup. Use Tools → Omni-Overlay: Show/Hide, or start Anki with `QT_QPA_PLATFORM=xcb`.
 - macOS laptops may need the fn key for F-key hotkeys.
+- On Wayland, apps can't place their own windows: the overlay can be dragged, but it isn't remembered where, and the corner setting may be ignored.
 
 ## How it works
 
@@ -65,7 +67,7 @@ sh build.sh
 - On headless Linux, run the tests under `xvfb-run`.
 - CI runs them on Windows, Ubuntu and macOS with `aqt[qt]==25.9.5`, without `pynput` installed, so the bundled copy is tested.
 - `tests/test_logic.py` covers settings, size resolution, the front/back split, page building and hotkey parsing.
-- `tests/test_ui.py` drives the real window (auto-height, corner placement, pictures, sizes, click-through), the review hotkeys and reminder, and the settings dialog.
+- `tests/test_ui.py` drives the real window (auto-height, corner placement, dragging, pictures, sizes, click-through), the review hotkeys and reminder, and the settings dialog.
 
 ## License
 
