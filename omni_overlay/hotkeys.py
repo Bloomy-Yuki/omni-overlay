@@ -38,6 +38,22 @@ def normalize(key):
     return key
 
 
+MODIFIERS = ("<ctrl>", "<shift>", "<alt>", "<cmd>")
+
+
+def split(key):
+    """(modifiers, key) for "<mod>+…+key", or None if it isn't of that form:
+    any number of different modifiers, then exactly one key that isn't one."""
+    k = normalize(key)
+    parts = k.split("+") if k else []
+    if not parts or "" in parts:
+        return None
+    *mods, last = parts
+    if any(m not in MODIFIERS for m in mods) or len(set(mods)) != len(mods) or last in MODIFIERS:
+        return None
+    return mods, last
+
+
 def duplicates(hotkeys):
     """Action names whose hotkey is also used by another action."""
     seen, dups = {}, []
@@ -90,18 +106,13 @@ if IS_MAC:
 
     def mac_parse(hotkey):
         """(modifier flags, key) or None if the hotkey can't be used on macOS."""
-        k = normalize(hotkey)
-        if not k:
-            return None
-        parts = [p for p in k.split("+") if p]
-        if not parts:
+        parts = split(hotkey)
+        if parts is None:
             return None
         mods = 0
-        for p in parts[:-1]:
-            if p not in _MODS:
-                return None
+        for p in parts[0]:
             mods |= _MODS[p]
-        key = parts[-1]
+        key = parts[1]
         if key.startswith("<") and key not in _KEYCODES:
             return None
         if not key.startswith("<") and len(key) != 1:
@@ -121,8 +132,10 @@ if IS_MAC:
     def mac_matches(event, spec, is_flags_changed):
         mods, key = spec
         if key == "<caps_lock>":
-            # Caps Lock only arrives as a flagsChanged event (plain Caps Lock only)
-            return is_flags_changed and event.keyCode() == 57 and mods == 0
+            # Caps Lock only arrives as a flagsChanged event; its own flag
+            # isn't in _MOD_MASK, so this compares the other modifiers held
+            return (is_flags_changed and event.keyCode() == 57
+                    and (event.modifierFlags() & _MOD_MASK) == mods)
         if is_flags_changed:
             return False
         if (event.modifierFlags() & _MOD_MASK) != mods:
@@ -194,12 +207,50 @@ if not IS_MAC:
         print("Omni-Overlay: global hotkeys unavailable:", e)
 
 
+class PynputMatcher:
+    """Decides which hotkey a pynput key event triggers, like the macOS
+    backend: a hotkey fires when its key is pressed while exactly its
+    modifiers are held. (pynput's own GlobalHotKeys also fires "3" for
+    Shift+3 and "<caps_lock>" for Ctrl+Caps Lock.) Other keys held at the same
+    time, e.g. W while walking in a game, don't matter; holding a key down
+    fires once.
+
+    canonical is the listener's canonical(): it turns left/right modifiers
+    into one and keys into the unshifted character, as HotKey.parse does."""
+
+    def __init__(self, bound, canonical):
+        self._canonical = canonical
+        self._modifiers = {keyboard.Key.ctrl, keyboard.Key.shift, keyboard.Key.alt, keyboard.Key.cmd}
+        self._hotkeys = []
+        for k, cb in bound.items():
+            *mods, key = keyboard.HotKey.parse(k)
+            self._hotkeys.append((frozenset(mods), key, cb))
+        self._held = set()
+
+    def press(self, key):
+        """The callback to run for this key press, or None."""
+        k = self._canonical(key)
+        if k in self._held:
+            return None  # key repeat while held
+        self._held.add(k)
+        held_mods = self._held & self._modifiers
+        for mods, hotkey_key, cb in self._hotkeys:
+            if hotkey_key == k and mods == held_mods:
+                return cb
+        return None
+
+    def release(self, key):
+        self._held.discard(self._canonical(key))
+
+
 class _PynputBackend:
     def __init__(self):
         self._listener = None
 
     @staticmethod
     def is_valid(key):
+        if split(key) is None:
+            return False
         try:
             keyboard.HotKey.parse(key)
             return True
@@ -209,11 +260,30 @@ class _PynputBackend:
     def start(self, bound):
         self.stop()
         valid = {k: cb for k, cb in bound.items() if self.is_valid(k)}
-        # pynput calls back on its own thread; callbacks must hop to Qt's
-        # main thread themselves (the controller uses mw.taskman.run_on_main).
-        self._listener = keyboard.GlobalHotKeys(valid)
-        self._listener.daemon = True
-        self._listener.start()
+        matcher = None
+
+        # pynput calls back on its own thread; the callbacks hop to Qt's main
+        # thread themselves (the controller uses mw.taskman.run_on_main). An
+        # exception here would stop pynput's listener, so none may escape.
+        def on_press(key, injected):
+            try:
+                cb = None if injected else matcher.press(key)
+                if cb is not None:
+                    cb()
+            except Exception as e:
+                print("Omni-Overlay hotkey error:", e)
+
+        def on_release(key, injected):
+            try:
+                matcher.release(key)
+            except Exception as e:
+                print("Omni-Overlay hotkey error:", e)
+
+        listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+        matcher = PynputMatcher(valid, listener.canonical)
+        listener.daemon = True
+        listener.start()
+        self._listener = listener
 
     def stop(self):
         if self._listener is not None:

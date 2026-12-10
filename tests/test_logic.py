@@ -167,6 +167,47 @@ class Hotkeys(unittest.TestCase):
                 self.assertTrue(b.is_valid(n))
         self.assertFalse(b.is_valid("<nonsense>+k"))
 
+    def test_split(self):
+        s = hotkeys.split
+        self.assertEqual(s("<Ctrl>+<Caps_Lock>"), (["<ctrl>"], "<caps_lock>"))
+        self.assertEqual(s("<alt>+<shift>+d"), (["<alt>", "<shift>"], "d"))
+        self.assertEqual(s("5"), ([], "5"))
+        for bad in ("a+<caps_lock>", "y+<caps_lock>", "<altl>+<shift>+o", "<ctrl>+<ctrl>+o",
+                    "<ctrl>", "<shift>+<ctrl>", "<ctrl>++o", "", None):
+            with self.subTest(bad=bad):
+                self.assertIsNone(s(bad))
+
+    def test_modifier_caps_lock_config_valid_here(self):
+        b = hotkeys.backend()
+        if b is None:
+            self.skipTest("no hotkey backend here")
+        conf = {"again": "<ctrl>+<caps_lock>", "easy": "<cmd>+<caps_lock>", "good": "<shift>+<caps_lock>",
+                "hard": "<alt>+<caps_lock>", "replay_audio": "5", "show_answer": "<caps_lock>",
+                "toggle": "<alt>+<shift>+o", "undo": "<alt>+<shift>+d"}
+        self.assertEqual(hotkeys.invalid_keys(conf), [])
+        self.assertEqual(hotkeys.duplicates(conf), [])
+        typos = {"easy": "a+<caps_lock>", "toggle": "<altl>+<shift>+o", "undo": "<alt>+<shift>+<d>"}
+        self.assertEqual(hotkeys.invalid_keys(typos), ["toggle", "easy", "undo"])
+
+    @unittest.skipIf(hotkeys.IS_MAC, "pynput isn't used on macOS")
+    def test_pynput_listener_starts_and_stops(self):
+        if hotkeys.keyboard is None:
+            self.skipTest(hotkeys.PYNPUT_ERROR)
+        bad = hotkeys.start(dict(config.DEFAULTS["hotkeys"], easy="a+<caps_lock>"),
+                            {n: (lambda: None) for n in hotkeys.ACTIONS})
+        try:
+            self.assertEqual(bad, ["easy"])
+            listener = hotkeys.backend()._listener
+            self.assertTrue(listener.daemon)
+            import time
+            deadline = time.monotonic() + 10
+            while not listener._ready and listener.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(listener._ready and listener.is_alive(), "pynput listener didn't start")
+        finally:
+            hotkeys.stop()
+        self.assertIsNone(hotkeys.backend()._listener)
+
     @unittest.skipIf(hotkeys.IS_MAC, "pynput isn't used on macOS")
     def test_bundled_pynput_loaded(self):
         self.assertIsNotNone(hotkeys.keyboard, hotkeys.PYNPUT_ERROR)
@@ -179,6 +220,74 @@ class Hotkeys(unittest.TestCase):
         self.assertIn("Wayland", n(is_mac=False, has_hotkeys=True, platform="linux",
                                    environ={"WAYLAND_DISPLAY": "wayland-0"}))
         self.assertIn("unavailable", n(is_mac=False, has_hotkeys=False, platform="win32", environ={}))
+
+
+def _pynput_keyboard():
+    """pynput's keyboard module: the add-on's on Windows/Linux, the bundled
+    copy loaded just for these tests on macOS."""
+    if hotkeys.keyboard is not None:
+        return hotkeys.keyboard
+    vendor = os.path.join(os.path.dirname(__file__), "..", "omni_overlay", "vendor")
+    if vendor not in sys.path:
+        sys.path.append(vendor)
+    try:
+        from pynput import keyboard
+        return keyboard
+    except Exception:
+        return None
+
+
+class PynputMatching(unittest.TestCase):
+    """The Windows/Linux matcher, fed pynput key objects (runs everywhere)."""
+
+    def setUp(self):
+        kb = _pynput_keyboard()
+        if kb is None:
+            self.skipTest("pynput can't be loaded here")
+        self._old = hotkeys.keyboard
+        hotkeys.keyboard = kb
+        self.K, self.C = kb.Key, kb.KeyCode.from_char
+        listener = kb.Listener()  # not started; only its canonical() is used
+        self.m = hotkeys.PynputMatcher({
+            "<caps_lock>": "flip", "<ctrl>+<caps_lock>": "again", "<shift>+<caps_lock>": "good",
+            "<alt>+<caps_lock>": "hard", "<cmd>+<caps_lock>": "easy", "3": "three",
+            "<alt>+<shift>+o": "toggle"}, listener.canonical)
+
+    def tearDown(self):
+        hotkeys.keyboard = self._old
+
+    def chord(self, *keys):
+        """Press keys in order, then release them; what the last press fired."""
+        fired = [self.m.press(k) for k in keys][-1]
+        for k in reversed(keys):
+            self.m.release(k)
+        return fired
+
+    def test_exact_modifiers(self):
+        K, C = self.K, self.C
+        self.assertEqual(self.chord(K.caps_lock), "flip")
+        self.assertEqual(self.chord(K.ctrl_l, K.caps_lock), "again")
+        self.assertEqual(self.chord(K.ctrl_r, K.caps_lock), "again")
+        self.assertEqual(self.chord(K.shift_r, K.caps_lock), "good")
+        self.assertEqual(self.chord(K.alt_l, K.caps_lock), "hard")
+        self.assertEqual(self.chord(K.cmd, K.caps_lock), "easy")
+        self.assertIsNone(self.chord(K.ctrl_l, K.shift, K.caps_lock))
+        self.assertEqual(self.chord(C("3")), "three")
+        self.assertIsNone(self.chord(K.shift, C("3")))
+        self.assertEqual(self.chord(K.alt_l, K.shift_l, C("O")), "toggle")
+
+    def test_other_held_keys_and_repeat(self):
+        K, C = self.K, self.C
+        self.assertIsNone(self.m.press(C("w")))  # walking in a game
+        self.assertEqual(self.m.press(C("3")), "three")
+        self.assertIsNone(self.m.press(C("3")), "key repeat fired again")
+        self.m.release(C("3"))
+        self.assertEqual(self.m.press(C("3")), "three")
+        self.m.release(C("3"))
+        self.m.release(C("w"))
+        self.m.press(K.ctrl_l)
+        self.m.release(K.ctrl_l)
+        self.assertEqual(self.chord(K.caps_lock), "flip", "a released modifier still counted")
 
 
 @unittest.skipUnless(hotkeys.IS_MAC, "macOS only")
@@ -200,6 +309,27 @@ class MacMatching(unittest.TestCase):
         self.assertTrue(m(self.event("", 96, F), p("<f5>"), False))
         self.assertFalse(m(self.event("", 97, F), p("<f5>"), False))
         self.assertTrue(m(self.event("", 126, F), p("<up>"), False))
+
+    def test_caps_lock_with_modifiers(self):
+        import AppKit
+        A = AppKit
+        p, m = hotkeys.mac_parse, hotkeys.mac_matches
+
+        def caps(flags):  # Caps Lock arrives as flagsChanged, with its own flag toggled
+            return A.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                A.NSEventTypeFlagsChanged, (0, 0), flags | A.NSEventModifierFlagCapsLock, 0, 0, None, "", "", False, 57)
+        cases = {"<caps_lock>": 0, "<ctrl>+<caps_lock>": A.NSEventModifierFlagControl,
+                 "<shift>+<caps_lock>": A.NSEventModifierFlagShift,
+                 "<alt>+<caps_lock>": A.NSEventModifierFlagOption,
+                 "<cmd>+<caps_lock>": A.NSEventModifierFlagCommand}
+        for hotkey in cases:
+            for name, flags in cases.items():
+                with self.subTest(hotkey=hotkey, pressed=name):
+                    self.assertEqual(m(caps(flags), p(hotkey), True), hotkey == name)
+        self.assertFalse(m(caps(0), p("<caps_lock>"), False))  # only as flagsChanged
+        ctrl_down = A.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+            A.NSEventTypeFlagsChanged, (0, 0), A.NSEventModifierFlagControl, 0, 0, None, "", "", False, 59)
+        self.assertFalse(m(ctrl_down, p("<ctrl>+<caps_lock>"), True))  # Ctrl itself isn't Caps Lock
 
     def test_shift_digit_matches_digit(self):
         import AppKit
