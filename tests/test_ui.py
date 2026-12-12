@@ -128,6 +128,17 @@ class Window(Base):
         self.assertFalse(w.windowFlags() & W.WindowTransparentForInput)
         w.hide()
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_mac_level_above_fullscreen_games(self):
+        if QApplication.platformName() != "cocoa":
+            self.skipTest("needs the native macOS platform")
+        import objc
+        w = self.make()
+        win = objc.objc_object(c_void_p=int(w.winId())).window()
+        # GLFW full-screen windows are at NSMainMenuWindowLevel + 1 = 25
+        self.assertGreater(win.level(), 25)
+        w.hide()
+
     def test_click_through(self):
         w = self.make()
         self.mw.stored["click_through"] = True

@@ -14,6 +14,10 @@ from . import config, render
 
 IS_MAC = sys.platform == "darwin"
 MIN_HEIGHT = 48
+# macOS window level: NSPopUpMenuWindowLevel (101). Full-screen games made
+# with GLFW/LWJGL (e.g. Java games) sit at NSMainMenuWindowLevel + 1 (25),
+# the same as NSStatusWindowLevel; at equal levels the game wins.
+MAC_WINDOW_LEVEL = 101
 
 
 def is_wayland():
@@ -236,7 +240,7 @@ class OverlayWindow(QWidget):
                 if win.respondsToSelector_(b"_setPreventsActivation:"):
                     win._setPreventsActivation_(True)
                 win.setFloatingPanel_(True)
-            win.setLevel_(AppKit.NSStatusWindowLevel)
+            win.setLevel_(MAC_WINDOW_LEVEL)
             win.setCollectionBehavior_(
                 AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
                 | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
